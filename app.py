@@ -242,10 +242,27 @@ with tab_over:
         right.subheader("Allocation")
         right.bar_chart(ps.set_index("ticker").weight)
 
+   
     st.subheader("Insights")
+
     weights = dict(zip(ps.ticker, ps.weight)) if ps is not None else {}
-   portfolio_results = portfolio_insights(ps, bs)
-earnings_results = earnings_insights(earn, weights)
+
+    portfolio_results = portfolio_insights(ps, bs)
+    earnings_results = earnings_insights(earn, weights)
+
+    items = list(portfolio_results) + list(earnings_results)
+
+    if not items:
+        st.info("Add transactions, holdings, and quarterly earnings to generate insights.")
+
+    for level, msg in items:
+        getattr(st, level)(msg)
+
+    st.caption(
+        "These are rule-based observations from your own data, "
+        "not personalized financial advice."
+    )
+
 
 st.write("Portfolio results:", portfolio_results)
 st.write("Earnings results:", earnings_results)
