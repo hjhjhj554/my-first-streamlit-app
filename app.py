@@ -195,7 +195,6 @@ def stock_research_candidates(earn, holdings):
     ) if candidates else pd.DataFrame()
 
 # ---------- UI ----------
-st.set_page_config(page_title="Finance Dashboard", layout="wide")
 st.title("Finance Dashboard")
 tab_over, tab_budget, tab_port, tab_earn = st.tabs(["Overview", "Budget", "Portfolio", "Earnings"])
 
