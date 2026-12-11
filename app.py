@@ -1,27 +1,19 @@
+
+from pathlib import Path
+
+import pandas as pd
 import streamlit as st
 import yfinance as yf
-SyntaxError: invalid syntax
+
 st.set_page_config(
     page_title="Finance Dashboard",
     page_icon="💰",
     layout="wide"
 )
-st.title("My First Mac App")
-st.write("Hello! Streamlit is working.")
-name = st.text_input("What is your name?")
-if name:
-    st.success(f"Welcome, {name}!")
-"""Personal finance dashboard: budget + portfolio + earnings-backed insights.
-Run:  pip install -r requirements.txt && streamlit run app.py
-Data lives in ./data/*.csv (manual entry or CSV upload for now).
-"""
-from pathlib import Path
-
-import pandas as pd
-import streamlit as st
 
 DATA = Path("data")
 DATA.mkdir(exist_ok=True)
+
 
 SCHEMA = {
     # amount: positive = income, negative = expense
