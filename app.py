@@ -1,9 +1,11 @@
 import streamlit as st
+import yfinance as yf
+SyntaxError: invalid syntax
 st.set_page_config(
     page_title="Finance Dashboard",
     page_icon="💰",
     layout="wide"
-import yfinance as yf)
+)
 st.title("My First Mac App")
 st.write("Hello! Streamlit is working.")
 name = st.text_input("What is your name?")
