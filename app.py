@@ -250,7 +250,7 @@ with tab_over:
     for level, msg in items:
         getattr(st, level)(msg)
     st.caption("These are rule-based observations from your own data, not personalized financial advice.")
-return out
+    return out
 def portfolio_insights(h, spend_info):
     # Existing code
     ...
