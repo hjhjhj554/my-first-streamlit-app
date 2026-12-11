@@ -113,6 +113,83 @@ def portfolio_insights(h, spend_info) -> list[tuple[str, str]]:
     return out
 
 
+def stock_research_candidates(earn, holdings):
+    """Find companies with positive earnings indicators.
+    This creates a research watchlist, not buy recommendations.
+    """
+    earn = num(
+        earn,
+        ["revenue", "net_income", "eps_actual", "eps_estimate"]
+    )
+
+    candidates = []
+
+    for ticker, group in earn.dropna(
+        subset=["ticker", "quarter"]
+    ).groupby("ticker"):
+
+        group = group.sort_values("quarter").reset_index(drop=True)
+        latest = group.iloc[-1]
+
+        score = 0
+        signals = []
+
+        # 1. EPS performance
+        eps_surprise = None
+
+        if pd.notna(latest.eps_actual) and pd.notna(latest.eps_estimate):
+            if latest.eps_estimate != 0:
+                eps_surprise = (
+                    latest.eps_actual - latest.eps_estimate
+                ) / abs(latest.eps_estimate)
+
+                if eps_surprise >= 0.05:
+                    score += 1
+                    signals.append("Beat EPS estimates")
+
+        # 2. Revenue growth year over year
+        revenue_growth = None
+
+        if len(group) >= 5:
+            old_revenue = group.iloc[-5].revenue
+
+            if pd.notna(old_revenue) and old_revenue > 0:
+                revenue_growth = (
+                    latest.revenue / old_revenue
+                ) - 1
+
+                if revenue_growth > 0.05:
+                    score += 1
+                    signals.append("Revenue growing")
+
+        # 3. Positive net income
+        if pd.notna(latest.net_income):
+            if latest.net_income > 0:
+                score += 1
+                signals.append("Profitable")
+
+        # Only display companies with at least 2 positive indicators
+        if score >= 2:
+            candidates.append({
+                "Ticker": ticker,
+                "Latest Quarter": latest.quarter,
+                "Research Score": f"{score}/3",
+                "EPS Surprise": (
+                    f"{eps_surprise:+.1%}"
+                    if eps_surprise is not None else "N/A"
+                ),
+                "Revenue Growth": (
+                    f"{revenue_growth:+.1%}"
+                    if revenue_growth is not None else "N/A"
+                ),
+                "Signals": ", ".join(signals)
+            })
+
+    return pd.DataFrame(candidates).sort_values(
+        "Research Score",
+        ascending=False
+    ) if candidates else pd.DataFrame()
+
 # ---------- UI ----------
 st.set_page_config(page_title="Finance Dashboard", layout="wide")
 st.title("Finance Dashboard")
