@@ -1,4 +1,3 @@
-
 from pathlib import Path
 from datetime import date
 
@@ -8,7 +7,7 @@ import yfinance as yf
 
 
 # ------------------------------------------------------------
-# PAGE CONFIGURATION
+# PAGE CONFIGURATION AND APP SETTINGS
 # ------------------------------------------------------------
 st.set_page_config(
     page_title="Personal Finance Dashboard",
@@ -25,6 +24,73 @@ SCHEMA = {
 }
 
 DEFAULT_TICKERS = "AAPL, MSFT, NVDA, AMZN, GOOGL"
+
+
+# ------------------------------------------------------------
+# THEME
+# ------------------------------------------------------------
+if "theme_choice" not in st.session_state:
+    st.session_state["theme_choice"] = "Dark"
+
+with st.sidebar:
+    st.title("💰 Finance Hub")
+    st.caption("Your personal money dashboard")
+    page = st.radio(
+        "Navigation",
+        [
+            "Overview",
+            "Budget",
+            "Monthly Analysis",
+            "Portfolio",
+            "Market Research",
+            "Stock Comparison",
+        ],
+        key="main_navigation",
+    )
+    st.divider()
+    theme_choice = st.radio(
+        "Appearance",
+        ["Dark", "Light"],
+        horizontal=True,
+        key="theme_choice",
+    )
+    st.caption("Your entries are stored in this app's data folder.")
+
+if theme_choice == "Dark":
+    st.markdown(
+        """
+        <style>
+        .stApp { background-color: #101827; color: #eef2f7; }
+        [data-testid="stSidebar"] { background-color: #0b1220; }
+        [data-testid="stMetric"] {
+            background: #1b2940; padding: 14px; border-radius: 12px;
+            border: 1px solid #30415d;
+        }
+        [data-testid="stDataFrame"], [data-testid="stTable"] {
+            border-radius: 10px;
+        }
+        h1, h2, h3 { color: #f5f7fb; }
+        </style>
+        """,
+        unsafe_allow_html=True,
+    )
+else:
+    st.markdown(
+        """
+        <style>
+        .stApp { background-color: #f5f7fb; color: #182230; }
+        [data-testid="stSidebar"] { background-color: #e9eef6; }
+        [data-testid="stMetric"] {
+            background: #ffffff; padding: 14px; border-radius: 12px;
+            border: 1px solid #dce3ed;
+        }
+        [data-testid="stDataFrame"], [data-testid="stTable"] {
+            border-radius: 10px;
+        }
+        </style>
+        """,
+        unsafe_allow_html=True,
+    )
 
 
 # ------------------------------------------------------------
@@ -51,7 +117,8 @@ def save_table(name: str, frame: pd.DataFrame) -> None:
 def to_numbers(frame: pd.DataFrame, columns: list[str]) -> pd.DataFrame:
     result = frame.copy()
     for column in columns:
-        result[column] = pd.to_numeric(result[column], errors="coerce")
+        if column in result.columns:
+            result[column] = pd.to_numeric(result[column], errors="coerce")
     return result
 
 
@@ -64,7 +131,7 @@ def show_editor(name: str, key: str, help_text: str = "") -> pd.DataFrame:
         use_container_width=True,
         key=f"editor_{key}",
     )
-    if st.button(f"Save {name}", key=f"save_{key}"):
+    if st.button(f"Save {name}", key=f"save_{key}", type="primary"):
         save_table(name, edited)
         st.success(f"{name.capitalize()} saved.")
     return edited
@@ -80,15 +147,23 @@ def clean_tickers(ticker_text: str) -> list[str]:
     )
 
 
+def money(value) -> str:
+    return f"${value:,.2f}" if pd.notna(value) else "N/A"
+
+
+def percent(value) -> str:
+    return f"{value:+.2f}%" if pd.notna(value) else "N/A"
+
+
 # ------------------------------------------------------------
 # AUTOMATIC MARKET DATA
 # ------------------------------------------------------------
 @st.cache_data(ttl=900, show_spinner=False)
 def fetch_stock_data(ticker_text: str) -> pd.DataFrame:
-    """Fetch market and recent financial data from Yahoo Finance.
+    """Retrieve available market data from Yahoo Finance.
 
-    Data availability varies by ticker. Yahoo Finance data may be delayed,
-    incomplete, or unavailable. This function does not place trades.
+    Yahoo Finance data may be delayed, incomplete, or unavailable.
+    The app is for research and tracking only; it does not place trades.
     """
     symbols = clean_tickers(ticker_text)
     rows = []
@@ -109,9 +184,7 @@ def fetch_stock_data(ticker_text: str) -> pd.DataFrame:
 
             closes = history["Close"].dropna()
             latest_price = float(closes.iloc[-1])
-            previous_price = (
-                float(closes.iloc[-2]) if len(closes) > 1 else None
-            )
+            previous_price = float(closes.iloc[-2]) if len(closes) > 1 else None
             change_pct = (
                 ((latest_price / previous_price) - 1) * 100
                 if previous_price not in (None, 0)
@@ -128,9 +201,10 @@ def fetch_stock_data(ticker_text: str) -> pd.DataFrame:
                 columns = sorted(quarterly.columns)
                 latest_column = columns[-1]
                 quarter_label = pd.Timestamp(latest_column).strftime("%Y-%m-%d")
-
-                row_names = {str(index).strip().lower(): index for index in quarterly.index}
-
+                row_names = {
+                    str(index).strip().lower(): index
+                    for index in quarterly.index
+                }
                 revenue_row = row_names.get("total revenue")
                 income_row = row_names.get("net income")
 
@@ -139,11 +213,16 @@ def fetch_stock_data(ticker_text: str) -> pd.DataFrame:
                     if pd.notna(revenue_value):
                         revenue = float(revenue_value)
 
-                    # Compare with the same quarter approximately one year earlier.
                     if len(columns) >= 5:
                         prior_value = quarterly.loc[revenue_row, columns[-5]]
-                        if pd.notna(prior_value) and float(prior_value) > 0:
-                            revenue_yoy = (float(revenue_value) / float(prior_value) - 1) * 100
+                        if (
+                            pd.notna(prior_value)
+                            and pd.notna(revenue_value)
+                            and float(prior_value) > 0
+                        ):
+                            revenue_yoy = (
+                                float(revenue_value) / float(prior_value) - 1
+                            ) * 100
 
                 if income_row is not None:
                     income_value = quarterly.loc[income_row, latest_column]
@@ -166,14 +245,13 @@ def fetch_stock_data(ticker_text: str) -> pd.DataFrame:
                 pass
 
             eps_surprise = None
-            if (
-                eps_actual is not None
-                and eps_estimate not in (None, 0)
-            ):
+            if eps_actual is not None and eps_estimate not in (None, 0):
                 eps_surprise = (
                     (eps_actual - eps_estimate) / abs(eps_estimate) * 100
                 )
 
+            dividend_rate = info.get("dividendRate")
+            dividend_yield = info.get("dividendYield")
             rows.append({
                 "Ticker": symbol,
                 "Company": info.get("shortName", symbol),
@@ -189,6 +267,8 @@ def fetch_stock_data(ticker_text: str) -> pd.DataFrame:
                 "EPS actual": eps_actual,
                 "EPS estimate": eps_estimate,
                 "EPS surprise (%)": eps_surprise,
+                "Dividend rate": dividend_rate,
+                "Dividend yield": dividend_yield,
                 "Data status": "OK",
             })
 
@@ -203,24 +283,25 @@ def fetch_stock_data(ticker_text: str) -> pd.DataFrame:
 
 
 def format_market_table(frame: pd.DataFrame) -> pd.DataFrame:
-    """Return a display-friendly copy without changing stored numeric data."""
     if frame.empty:
         return frame
     display = frame.copy()
-    money_columns = ["Price"]
-    percent_columns = [
+    for column in ["Price", "Dividend rate"]:
+        if column in display:
+            display[column] = display[column].map(
+                lambda value: money(value) if pd.notna(value) else "N/A"
+            )
+    for column in [
         "5-day change (%)", "Revenue YoY (%)", "EPS surprise (%)"
-    ]
-    for column in money_columns:
+    ]:
         if column in display:
             display[column] = display[column].map(
-                lambda value: f"${value:,.2f}" if pd.notna(value) else "N/A"
+                lambda value: percent(value) if pd.notna(value) else "N/A"
             )
-    for column in percent_columns:
-        if column in display:
-            display[column] = display[column].map(
-                lambda value: f"{value:+.2f}%" if pd.notna(value) else "N/A"
-            )
+    if "Dividend yield" in display:
+        display["Dividend yield"] = display["Dividend yield"].map(
+            lambda value: f"{value:.2%}" if pd.notna(value) else "N/A"
+        )
     if "Market cap" in display:
         display["Market cap"] = display["Market cap"].map(
             lambda value: f"${value:,.0f}" if pd.notna(value) else "N/A"
@@ -233,13 +314,22 @@ def format_market_table(frame: pd.DataFrame) -> pd.DataFrame:
 
 
 # ------------------------------------------------------------
-# BUDGET / PORTFOLIO ANALYSIS
+# BUDGET AND MONTHLY ANALYSIS
 # ------------------------------------------------------------
-def budget_summary(transactions: pd.DataFrame):
-    tx = to_numbers(transactions, ["amount"])
+def prepare_transactions(transactions: pd.DataFrame) -> pd.DataFrame:
+    tx = transactions.copy()
+    if tx.empty:
+        return tx
+    tx = to_numbers(tx, ["amount"])
     tx["date"] = pd.to_datetime(tx["date"], errors="coerce")
     tx = tx.dropna(subset=["date", "amount"])
+    tx["category"] = tx["category"].fillna("Uncategorized").astype(str)
+    tx["month"] = tx["date"].dt.to_period("M").astype(str)
+    return tx
 
+
+def budget_summary(transactions: pd.DataFrame):
+    tx = prepare_transactions(transactions)
     if tx.empty:
         return None
 
@@ -247,34 +337,52 @@ def budget_summary(transactions: pd.DataFrame):
     month = tx[tx["date"].dt.to_period("M") == latest_month]
     income = float(month.loc[month["amount"] > 0, "amount"].sum())
     spending = float(-month.loc[month["amount"] < 0, "amount"].sum())
-
-    expenses = month[month["amount"] < 0].copy()
+    expenses = month[month["amount"] < 0]
     by_category = (
         -expenses.groupby("category")["amount"].sum()
     ).sort_values(ascending=False)
-
-    month_label = latest_month.strftime("%B %Y")
-    return income, spending, by_category, month_label
+    return income, spending, by_category, latest_month.strftime("%B %Y")
 
 
+def monthly_totals(transactions: pd.DataFrame) -> pd.DataFrame:
+    tx = prepare_transactions(transactions)
+    if tx.empty:
+        return pd.DataFrame(columns=["Month", "Income", "Spending", "Net"])
+    tx["income"] = tx["amount"].clip(lower=0)
+    tx["spending"] = -tx["amount"].clip(upper=0)
+    result = tx.groupby("month").agg(
+        Income=("income", "sum"),
+        Spending=("spending", "sum"),
+    ).reset_index()
+    result["Net"] = result["Income"] - result["Spending"]
+    return result.rename(columns={"month": "Month"})
+
+
+# ------------------------------------------------------------
+# PORTFOLIO ANALYSIS
+# ------------------------------------------------------------
 def portfolio_summary(holdings: pd.DataFrame, market: pd.DataFrame):
     h = holdings.copy()
-    h["ticker"] = h["ticker"].astype(str).str.strip().str.upper()
-    h = to_numbers(h, ["shares", "cost_basis", "price"])
-    h = h.dropna(subset=["ticker", "shares", "cost_basis"])
-    h = h[h["ticker"] != ""]
-
     if h.empty:
         return None
 
-    # Use fetched market price where available; otherwise keep entered price.
+    h["ticker"] = h["ticker"].astype(str).str.strip().str.upper()
+    h = to_numbers(h, ["shares", "cost_basis", "price"])
+    h = h.dropna(subset=["ticker", "shares", "cost_basis"])
+    h = h[(h["ticker"] != "") & (h["shares"] > 0)]
+    if h.empty:
+        return None
+
     current_prices = {}
-    if not market.empty and {"Ticker", "Price"}.issubset(market.columns):
-        current_prices = (
-            market.dropna(subset=["Price"])
-            .set_index("Ticker")["Price"]
-            .to_dict()
-        )
+    market_by_ticker = {}
+    if not market.empty and "Ticker" in market.columns:
+        market_by_ticker = market.drop_duplicates("Ticker").set_index("Ticker").to_dict("index")
+        if "Price" in market.columns:
+            current_prices = (
+                market.dropna(subset=["Price"])
+                .set_index("Ticker")["Price"]
+                .to_dict()
+            )
 
     h["market_price"] = h.apply(
         lambda row: current_prices.get(row["ticker"], row["price"]),
@@ -287,6 +395,32 @@ def portfolio_summary(holdings: pd.DataFrame, market: pd.DataFrame):
     h["value"] = h["shares"] * h["market_price"]
     h["cost_value"] = h["shares"] * h["cost_basis"]
     h["gain"] = h["value"] - h["cost_value"]
+    h["return_pct"] = h.apply(
+        lambda row: (row["gain"] / row["cost_value"] * 100)
+        if row["cost_value"] else None,
+        axis=1,
+    )
+
+    dividend_rates = []
+    dividend_yields = []
+    for _, row in h.iterrows():
+        info = market_by_ticker.get(row["ticker"], {})
+        rate = info.get("Dividend rate")
+        yield_value = info.get("Dividend yield")
+        rate = float(rate) if pd.notna(rate) else None
+        yield_value = float(yield_value) if pd.notna(yield_value) else None
+        if rate is None and yield_value is not None:
+            rate = float(row["market_price"]) * yield_value
+        dividend_rates.append(rate)
+        dividend_yields.append(yield_value)
+
+    h["dividend_rate"] = dividend_rates
+    h["dividend_yield"] = dividend_yields
+    h["estimated_annual_dividends"] = h.apply(
+        lambda row: row["shares"] * row["dividend_rate"]
+        if pd.notna(row["dividend_rate"]) else 0,
+        axis=1,
+    )
 
     total_value = h["value"].sum()
     h["weight"] = h["value"] / total_value if total_value else 0
@@ -295,39 +429,31 @@ def portfolio_summary(holdings: pd.DataFrame, market: pd.DataFrame):
 
 def portfolio_insights(portfolio: pd.DataFrame, budget):
     messages = []
-
     if portfolio is not None and not portfolio.empty:
         largest = portfolio.sort_values("weight", ascending=False).iloc[0]
         if largest["weight"] > 0.30:
             messages.append((
                 "warning",
-                f"{largest['ticker']} is {largest['weight']:.0%} of the "
-                "tracked portfolio. This indicates concentration in one holding."
+                f"{largest['ticker']} represents {largest['weight']:.0%} "
+                "of the tracked portfolio. This is a concentration observation."
             ))
 
     if budget is not None:
         income, spending, _, _ = budget
         if income > 0:
             savings_rate = (income - spending) / income
-            level = (
-                "success" if savings_rate >= 0.20
-                else "warning" if savings_rate < 0.10
-                else "info"
-            )
             messages.append((
-                level,
+                "info",
                 f"Estimated savings rate for the latest month: {savings_rate:.0%}."
             ))
-
     return messages
 
 
+# ------------------------------------------------------------
+# STOCK RESEARCH HELPERS
+# ------------------------------------------------------------
 def market_research_candidates(market: pd.DataFrame) -> pd.DataFrame:
-    """Create a research watchlist from available public financial indicators.
-
-    This is an educational screen, not a personalized buy/sell recommendation.
-    It only screens the tickers entered by the user.
-    """
+    """Educational indicator screen, not a personalized buy/sell recommendation."""
     if market.empty:
         return pd.DataFrame()
 
@@ -335,7 +461,6 @@ def market_research_candidates(market: pd.DataFrame) -> pd.DataFrame:
     for _, row in market.iterrows():
         if row.get("Data status") != "OK":
             continue
-
         score = 0
         signals = []
 
@@ -365,29 +490,25 @@ def market_research_candidates(market: pd.DataFrame) -> pd.DataFrame:
 
     if not candidates:
         return pd.DataFrame()
-
     result = pd.DataFrame(candidates)
     result["_score"] = result["Research indicators"].str.split("/").str[0].astype(int)
-    result = result.sort_values("_score", ascending=False).drop(columns="_score")
-    return result
+    return result.sort_values("_score", ascending=False).drop(columns="_score")
 
 
 def market_insights(market: pd.DataFrame):
     messages = []
     if market.empty:
         return messages
-
     for _, row in market.iterrows():
         if row.get("Data status") != "OK":
             continue
-
         ticker = row["Ticker"]
         change = row.get("5-day change (%)")
         if pd.notna(change) and change <= -8:
             messages.append((
                 "warning",
                 f"{ticker} has fallen {abs(change):.1f}% over the available "
-                "five-trading-day window. Review the reason before drawing conclusions."
+                "five-trading-day window. Review the context before drawing conclusions."
             ))
         elif pd.notna(change) and change >= 8:
             messages.append((
@@ -395,38 +516,112 @@ def market_insights(market: pd.DataFrame):
                 f"{ticker} has risen {change:.1f}% over the available "
                 "five-trading-day window. Recent gains do not guarantee future returns."
             ))
-
     return messages
 
 
 # ------------------------------------------------------------
-# APP HEADER / TABS
+# LOAD SHARED APP DATA
 # ------------------------------------------------------------
-st.title("💰 Personal Finance Dashboard")
-st.caption(
-    "Track a budget, monitor holdings, and research market data. "
-    "Market information is supplied by Yahoo Finance and may be delayed or incomplete."
-)
-
-tab_overview, tab_budget, tab_portfolio, tab_market = st.tabs(
-    ["Overview & Insights", "Budget", "Portfolio", "Market Research"]
-)
+transactions_saved = load_table("transactions")
+holdings_saved = load_table("holdings")
+market_data = st.session_state.get("market_data", pd.DataFrame())
 
 
 # ------------------------------------------------------------
-# BUDGET TAB
+# PAGE: OVERVIEW
 # ------------------------------------------------------------
-with tab_budget:
-    st.subheader("Transactions")
-    st.write("Enter income as a positive amount and expenses as negative amounts.")
-    transactions = show_editor(
+if page == "Overview":
+    st.title("Welcome to your Finance Dashboard")
+    st.caption(
+        "A simple place to understand your spending, track holdings, "
+        "and explore company information."
+    )
+
+    budget = budget_summary(transactions_saved)
+    portfolio = portfolio_summary(holdings_saved, market_data)
+
+    col1, col2, col3, col4 = st.columns(4)
+    if budget is not None:
+        col1.metric(f"Income · {budget[3]}", money(budget[0]))
+        col2.metric("Spending · latest month", money(budget[1]))
+    else:
+        col1.metric("Monthly income", "Add transactions")
+        col2.metric("Monthly spending", "Add transactions")
+
+    if portfolio is not None:
+        col3.metric("Portfolio value", money(portfolio["value"].sum()))
+        col4.metric("Unrealized gain/loss", money(portfolio["gain"].sum()))
+    else:
+        col3.metric("Portfolio value", "Add holdings")
+        col4.metric("Unrealized gain/loss", "Add holdings")
+
+    left, right = st.columns(2)
+    if budget is not None and not budget[2].empty:
+        left.subheader("Latest month's spending")
+        left.bar_chart(budget[2])
+    else:
+        left.info("Save some transactions to see your spending chart.")
+
+    if portfolio is not None:
+        right.subheader("Portfolio allocation")
+        chart_data = portfolio[["ticker", "value"]].rename(
+            columns={"ticker": "Holding", "value": "Value"}
+        )
+        right.vega_lite_chart(
+            chart_data,
+            {
+                "mark": {"type": "arc", "innerRadius": 55},
+                "encoding": {
+                    "theta": {"field": "Value", "type": "quantitative"},
+                    "color": {"field": "Holding", "type": "nominal"},
+                    "tooltip": [
+                        {"field": "Holding", "type": "nominal"},
+                        {"field": "Value", "type": "quantitative", "format": "$,.2f"},
+                    ],
+                },
+                "view": {"stroke": None},
+            },
+            use_container_width=True,
+        )
+    else:
+        right.info("Save holdings to see your portfolio allocation.")
+
+    st.divider()
+    st.subheader("Insights")
+    insight_items = portfolio_insights(portfolio, budget)
+    insight_items.extend(market_insights(market_data))
+    if not insight_items:
+        st.info("Save transactions or holdings and load market data to see insights.")
+    else:
+        for level, message in insight_items:
+            if level == "warning":
+                st.warning(message)
+            else:
+                st.info(message)
+
+    st.caption(
+        "Market information may be delayed or incomplete. Portfolio figures are "
+        "estimates based on the entries and market data available to the app."
+    )
+
+
+# ------------------------------------------------------------
+# PAGE: BUDGET
+# ------------------------------------------------------------
+elif page == "Budget":
+    st.title("Budget & Transactions")
+    st.write(
+        "Enter income as a positive amount and expenses as negative amounts. "
+        "For example, a $25 purchase should be entered as -25."
+    )
+    show_editor(
         "transactions",
         "transactions",
-        "Use dates such as 2026-12-11. Your entries are saved to data/transactions.csv.",
+        "Use dates such as 2026-12-11. Add a category such as Food, Transport, or Entertainment.",
     )
 
     upload = st.file_uploader(
-        "Or import a transactions CSV",
+        "Or import transactions from a CSV file",
         type=["csv"],
         key="transactions_upload",
     )
@@ -439,54 +634,200 @@ with tab_budget:
         except Exception as error:
             st.error(f"Could not import that CSV: {error}")
 
+    st.subheader("Latest month at a glance")
+    budget = budget_summary(load_table("transactions"))
+    if budget is None:
+        st.info("Add and save transactions to see your monthly summary.")
+    else:
+        a, b, c = st.columns(3)
+        a.metric("Income", money(budget[0]))
+        b.metric("Spending", money(budget[1]))
+        c.metric("Difference", money(budget[0] - budget[1]))
+
 
 # ------------------------------------------------------------
-# PORTFOLIO TAB
+# PAGE: MONTHLY SPENDING ANALYSIS
 # ------------------------------------------------------------
-with tab_portfolio:
-    st.subheader("Your Holdings")
+elif page == "Monthly Analysis":
+    st.title("Monthly Spending Analysis")
+    st.caption("Compare your income and expenses over time using your saved transactions.")
+
+    tx = prepare_transactions(load_table("transactions"))
+    totals = monthly_totals(load_table("transactions"))
+
+    if tx.empty:
+        st.info("Add and save transactions in the Budget section to unlock this analysis.")
+    else:
+        latest = totals.iloc[-1]
+        previous = totals.iloc[-2] if len(totals) > 1 else None
+
+        a, b, c = st.columns(3)
+        a.metric("Latest month income", money(latest["Income"]))
+        b.metric("Latest month spending", money(latest["Spending"]))
+        c.metric("Latest month net", money(latest["Net"]))
+
+        st.subheader("Income vs. spending by month")
+        st.bar_chart(totals.set_index("Month")[["Income", "Spending"]])
+
+        st.subheader("Monthly net amount")
+        st.line_chart(totals.set_index("Month")[["Net"]])
+
+        if previous is not None:
+            spend_change = latest["Spending"] - previous["Spending"]
+            st.info(
+                f"Spending changed by {money(spend_change)} compared with "
+                f"{previous['Month']}. A positive number means spending increased."
+            )
+
+        st.subheader("Spending categories")
+        available_months = totals["Month"].tolist()
+        selected_month = st.selectbox(
+            "Choose a month",
+            available_months,
+            index=len(available_months) - 1,
+        )
+        selected = tx[
+            (tx["month"] == selected_month) & (tx["amount"] < 0)
+        ].copy()
+        if selected.empty:
+            st.info("There are no recorded expenses for this month.")
+        else:
+            category_totals = (
+                -selected.groupby("category")["amount"].sum()
+            ).sort_values(ascending=False)
+            st.bar_chart(category_totals)
+            st.dataframe(
+                category_totals.rename("Total spent").reset_index(),
+                use_container_width=True,
+                hide_index=True,
+            )
+
+
+# ------------------------------------------------------------
+# PAGE: PORTFOLIO
+# ------------------------------------------------------------
+elif page == "Portfolio":
+    st.title("Portfolio Tracker")
     st.write(
-        "Enter the ticker, number of shares, and your average cost per share. "
-        "The app will try to retrieve the latest available price automatically."
+        "Enter each holding's ticker, share count, and average cost per share. "
+        "The app uses the latest available Yahoo Finance price when it can."
     )
-    holdings = show_editor(
+    show_editor(
         "holdings",
         "holdings",
-        "Example ticker: AAPL. Shares and cost basis should be numeric.",
+        "Example: AAPL | 2 shares | 180 cost per share. You can enter a manual price as a fallback.",
     )
 
+    holdings_now = load_table("holdings")
+    current_market = st.session_state.get("market_data", pd.DataFrame())
+    portfolio = portfolio_summary(holdings_now, current_market)
+
+    if portfolio is None:
+        st.info("Save at least one holding with a ticker, shares, and cost basis.")
+    else:
+        total_value = float(portfolio["value"].sum())
+        total_cost = float(portfolio["cost_value"].sum())
+        total_gain = float(portfolio["gain"].sum())
+        total_dividends = float(portfolio["estimated_annual_dividends"].sum())
+        total_return = (total_gain / total_cost * 100) if total_cost else 0
+
+        a, b, c, d = st.columns(4)
+        a.metric("Current value", money(total_value))
+        b.metric("Amount invested", money(total_cost))
+        c.metric("Unrealized return", f"{total_return:+.2f}%")
+        d.metric("Estimated annual dividends", money(total_dividends))
+
+        st.caption(
+            "Dividend income is an estimate based on the latest available "
+            "dividend rate or yield. Companies can change or stop dividends."
+        )
+
+        st.subheader("Allocation by holding")
+        chart_data = portfolio[["ticker", "value"]].rename(
+            columns={"ticker": "Holding", "value": "Value"}
+        )
+        st.vega_lite_chart(
+            chart_data,
+            {
+                "mark": {"type": "arc", "innerRadius": 65},
+                "encoding": {
+                    "theta": {"field": "Value", "type": "quantitative"},
+                    "color": {"field": "Holding", "type": "nominal"},
+                    "tooltip": [
+                        {"field": "Holding", "type": "nominal"},
+                        {"field": "Value", "type": "quantitative", "format": "$,.2f"},
+                    ],
+                },
+                "view": {"stroke": None},
+            },
+            use_container_width=True,
+        )
+
+        st.subheader("Holdings breakdown")
+        display_portfolio = portfolio[
+            [
+                "ticker", "shares", "cost_basis", "market_price", "value",
+                "gain", "return_pct", "weight", "dividend_yield",
+                "estimated_annual_dividends",
+            ]
+        ].copy()
+        display_portfolio = display_portfolio.rename(columns={
+            "ticker": "Ticker",
+            "shares": "Shares",
+            "cost_basis": "Average cost",
+            "market_price": "Latest price",
+            "value": "Current value",
+            "gain": "Unrealized gain/loss",
+            "return_pct": "Return (%)",
+            "weight": "Portfolio weight",
+            "dividend_yield": "Dividend yield",
+            "estimated_annual_dividends": "Estimated annual dividends",
+        })
+        st.dataframe(
+            display_portfolio.style.format({
+                "Shares": "{:,.3f}",
+                "Average cost": "${:,.2f}",
+                "Latest price": "${:,.2f}",
+                "Current value": "${:,.2f}",
+                "Unrealized gain/loss": "${:,.2f}",
+                "Return (%)": "{:+.2f}%",
+                "Portfolio weight": "{:.1%}",
+                "Dividend yield": "{:.2%}",
+                "Estimated annual dividends": "${:,.2f}",
+            }, na_rep="N/A"),
+            use_container_width=True,
+            hide_index=True,
+        )
+
 
 # ------------------------------------------------------------
-# MARKET RESEARCH TAB
+# PAGE: MARKET RESEARCH
 # ------------------------------------------------------------
-with tab_market:
-    st.subheader("Automatic Stock Market Data")
+elif page == "Market Research":
+    st.title("Market Research")
     st.write(
-        "Enter ticker symbols separated by commas. The app retrieves available "
-        "prices and selected financial information without an earnings CSV."
+        "Look up price information and selected company financial metrics. "
+        "Data is provided by Yahoo Finance and may be delayed or incomplete."
     )
 
     ticker_text = st.text_input(
         "Stocks to research",
-        value=DEFAULT_TICKERS,
-        help="Examples: AAPL, MSFT, SHOP.TO, RY.TO. Canadian tickers often use .TO.",
+        value=st.session_state.get("ticker_text", DEFAULT_TICKERS),
+        help="Enter symbols separated by commas. Examples: AAPL, MSFT, SHOP.TO, RY.TO.",
         key="market_ticker_input",
     )
+    st.session_state["ticker_text"] = ticker_text
 
-    fetch_clicked = st.button("Fetch / Refresh Market Data", type="primary")
-
-    if fetch_clicked:
+    if st.button("Fetch / Refresh Market Data", type="primary"):
         fetch_stock_data.clear()
         with st.spinner("Retrieving available market information..."):
             st.session_state["market_data"] = fetch_stock_data(ticker_text)
 
-    # Fetch on first visit so the tab is useful without a button click.
     if "market_data" not in st.session_state:
         with st.spinner("Loading initial market information..."):
             st.session_state["market_data"] = fetch_stock_data(ticker_text)
 
     market_data = st.session_state["market_data"]
-
     if not market_data.empty:
         st.dataframe(
             format_market_table(market_data),
@@ -503,101 +844,89 @@ with tab_market:
                 "Some tickers did not return complete data. Check the symbols "
                 "and try again later."
             )
+
+        st.subheader("Research watchlist")
+        candidates = market_research_candidates(market_data)
+        if candidates.empty:
+            st.info(
+                "No searched companies currently meet the screen's indicators, "
+                "or the required data was unavailable."
+            )
+        else:
+            st.dataframe(candidates, use_container_width=True, hide_index=True)
     else:
-        st.info("Enter one or more ticker symbols to retrieve market data.")
+        st.info("Enter one or more ticker symbols and refresh market data.")
 
     st.caption(
-        "This is a research tool, not a trading system. It does not predict prices "
-        "or determine whether a stock is suitable for you."
+        "This is an educational research tool, not a trading system or a "
+        "personalized recommendation to buy or sell any investment."
     )
 
 
 # ------------------------------------------------------------
-# OVERVIEW / INSIGHTS TAB
+# PAGE: STOCK COMPARISON
 # ------------------------------------------------------------
-with tab_overview:
-    # Reload saved values so the overview reflects saved editor data.
-    transactions_saved = load_table("transactions")
-    holdings_saved = load_table("holdings")
-    budget = budget_summary(transactions_saved)
+elif page == "Stock Comparison":
+    st.title("Stock Comparison")
+    st.write(
+        "Compare available company metrics side by side. First load the ticker "
+        "symbols in Market Research."
+    )
 
     current_market = st.session_state.get("market_data", pd.DataFrame())
-    portfolio = portfolio_summary(holdings_saved, current_market)
-
-    metric1, metric2, metric3, metric4 = st.columns(4)
-
-    if budget is not None:
-        metric1.metric(f"Income ({budget[3]})", f"${budget[0]:,.2f}")
-        metric2.metric("Spending", f"${budget[1]:,.2f}")
+    if current_market.empty or "Ticker" not in current_market.columns:
+        st.info("Go to Market Research, enter some tickers, and fetch market data first.")
     else:
-        metric1.metric("Income", "Add transactions")
-        metric2.metric("Spending", "Add transactions")
-
-    if portfolio is not None:
-        metric3.metric("Portfolio value", f"${portfolio['value'].sum():,.2f}")
-        metric4.metric("Unrealized gain/loss", f"${portfolio['gain'].sum():,.2f}")
-    else:
-        metric3.metric("Portfolio value", "Add holdings")
-        metric4.metric("Unrealized gain/loss", "Add holdings")
-
-    left, right = st.columns(2)
-
-    if budget is not None and not budget[2].empty:
-        left.subheader("Spending by category")
-        left.bar_chart(budget[2])
-    else:
-        left.info("Add saved transactions to see spending by category.")
-
-    if portfolio is not None:
-        right.subheader("Portfolio allocation")
-        right.bar_chart(portfolio.set_index("ticker")["weight"])
-    else:
-        right.info("Add saved holdings to see portfolio allocation.")
-
-    st.divider()
-    st.subheader("Insights")
-
-    weights = (
-        dict(zip(portfolio["ticker"], portfolio["weight"]))
-        if portfolio is not None else {}
-    )
-
-    insight_items = portfolio_insights(portfolio, budget)
-    insight_items.extend(market_insights(current_market))
-
-    if not insight_items:
-        st.info(
-            "Save transactions or holdings, and fetch market data, "
-            "to generate insights."
+        available = current_market["Ticker"].dropna().astype(str).tolist()
+        selected_tickers = st.multiselect(
+            "Choose companies to compare",
+            options=available,
+            default=available[: min(3, len(available))],
+            max_selections=5,
         )
-    else:
-        for level, message in insight_items:
-            if level == "success":
-                st.success(message)
-            elif level == "warning":
-                st.warning(message)
-            else:
-                st.info(message)
 
-    st.subheader("Stock Research Watchlist")
-    st.write(
-        "These are companies from your market search that meet at least two "
-        "positive screening indicators. They are research candidates, not "
-        "personalized recommendations to buy."
-    )
+        comparison = current_market[
+            current_market["Ticker"].isin(selected_tickers)
+        ].copy()
 
-    candidates = market_research_candidates(current_market)
-    if candidates.empty:
-        st.info(
-            "No searched companies currently meet the screening rules, or "
-            "the required financial data was unavailable. Try refreshing "
-            "market data or entering additional tickers."
-        )
-    else:
-        st.dataframe(candidates, use_container_width=True, hide_index=True)
+        if len(comparison) < 2:
+            st.info("Select at least two companies to create a comparison.")
+        else:
+            comparison_columns = [
+                "Company",
+                "Price",
+                "5-day change (%)",
+                "Market cap",
+                "P/E",
+                "Sector",
+                "Quarterly revenue",
+                "Quarterly net income",
+                "Revenue YoY (%)",
+                "EPS surprise (%)",
+                "Dividend yield",
+            ]
+            available_columns = [
+                column for column in comparison_columns
+                if column in comparison.columns
+            ]
+            comparison = comparison.set_index("Ticker")[available_columns].T
+            st.subheader("Side-by-side metrics")
+            st.dataframe(comparison, use_container_width=True)
 
-        st.caption(
-        "Educational information only. A positive screen does not mean a stock "
-        "is undervalued, low-risk, or suitable for your circumstances. "
-        "Consider valuation, debt, competition, diversification, fees, and risk."
-    )
+            st.caption(
+                "Metrics may use different reporting periods or be unavailable "
+                "for some companies. A lower P/E or higher growth figure alone "
+                "does not establish that a company is a better investment."
+            )
+
+
+# ------------------------------------------------------------
+# FOOTER
+# ------------------------------------------------------------
+st.divider()
+st.caption(
+    "Educational information only. Market data may be delayed, incomplete, "
+    "or subject to provider changes. Portfolio returns shown here are "
+    "unrealized estimates and do not include all fees, taxes, or cash flows. "
+    "This app does not provide personalized investment advice or place trades."
+)
