@@ -596,7 +596,8 @@ with tab_overview:
     else:
         st.dataframe(candidates, use_container_width=True, hide_index=True)
 
-    st.caption(
+        st.caption(
         "Educational information only. A positive screen does not mean a stock "
         "is undervalued, low-risk, or suitable for your circumstances. "
         "Consider valuation, debt, competition, diversification, fees, and risk."
+    )
