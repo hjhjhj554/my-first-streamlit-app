@@ -246,7 +246,6 @@ def portfolio_insights(h, spend_info):
 # PASTE FIRST CODE HERE
 
 # ---------- UI ----------
-st.set_page_config(...)
 
 # Existing dashboard code
 
