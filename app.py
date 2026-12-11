@@ -250,16 +250,21 @@ with tab_over:
     for level, msg in items:
         getattr(st, level)(msg)
     st.caption("These are rule-based observations from your own data, not personalized financial advice.")
-    return out
 def portfolio_insights(h, spend_info):
-    # Existing code
-    ...
+    out = []
 
-# PASTE FIRST CODE HERE
+    if h is not None:
+        top = h.sort_values("weight", ascending=False).iloc[0]
+        if top.weight > 0.30:
+            out.append(("warning", "High portfolio concentration"))
 
-# ---------- UI ----------
+    if spend_info:
+        income, spend, _, _ = spend_info
+        if income > 0:
+            rate = (income - spend) / income
+            out.append(("info", f"Savings rate: {rate:.0%}"))
 
-# Existing dashboard code
+    return out
 
 with tab_over:
     # Existing insights code
