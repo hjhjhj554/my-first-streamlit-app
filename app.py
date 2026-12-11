@@ -260,6 +260,7 @@ def fetch_stock_data(ticker_text: str) -> pd.DataFrame:
                 "Market cap": info.get("marketCap"),
                 "P/E": info.get("trailingPE"),
                 "Sector": info.get("sector"),
+                "Currency": info.get("currency"),
                 "Latest quarter": quarter_label,
                 "Quarterly revenue": revenue,
                 "Quarterly net income": net_income,
@@ -707,96 +708,367 @@ elif page == "Monthly Analysis":
 # PAGE: PORTFOLIO
 # ------------------------------------------------------------
 elif page == "Portfolio":
-    st.title("Portfolio Tracker")
-    st.write(
-        "Enter each holding's ticker, share count, and average cost per share. "
-        "The app uses the latest available Yahoo Finance price when it can."
-    )
-    show_editor(
-        "holdings",
-        "holdings",
-        "Example: AAPL | 2 shares | 180 cost per share. You can enter a manual price as a fallback.",
+    st.title("Your Investment Portfolio")
+    st.caption(
+        "Track the value of your holdings, understand your allocation, "
+        "and follow your portfolio over time."
     )
 
+    # Holdings editor: the existing CSV columns remain unchanged.
+    with st.expander("✏️ Add or edit holdings", expanded=False):
+        st.write(
+            "Enter one row per holding. Average cost is the amount paid per "
+            "share. The manual price is used only when a market price is unavailable."
+        )
+        show_editor(
+            "holdings",
+            "holdings",
+            "Columns: ticker, shares, cost_basis, price. Example: AAPL | 2 | 180 | 195.",
+        )
+
     holdings_now = load_table("holdings")
+    portfolio_tickers = []
+    if not holdings_now.empty and "ticker" in holdings_now.columns:
+        portfolio_tickers = clean_tickers(
+            ",".join(holdings_now["ticker"].dropna().astype(str).tolist())
+        )
+
+    # Refresh prices directly from the holdings list, without requiring the
+    # user to visit Market Research first.
+    refresh_col, status_col = st.columns([1, 2])
+    with refresh_col:
+        refresh_prices = st.button(
+            "🔄 Refresh portfolio prices",
+            type="primary",
+            use_container_width=True,
+            disabled=not portfolio_tickers,
+        )
+    with status_col:
+        st.caption(
+            "Prices are fetched from Yahoo Finance and may be delayed, "
+            "unavailable, or different from your broker's displayed price."
+        )
+
+    if refresh_prices and portfolio_tickers:
+        ticker_string = ", ".join(portfolio_tickers)
+        with st.spinner("Updating prices for your holdings..."):
+            refreshed = fetch_stock_data(ticker_string)
+            existing_market = st.session_state.get("market_data", pd.DataFrame())
+            if not existing_market.empty and "Ticker" in existing_market.columns:
+                existing_market = existing_market[
+                    ~existing_market["Ticker"].isin(portfolio_tickers)
+                ]
+                refreshed = pd.concat(
+                    [existing_market, refreshed], ignore_index=True
+                )
+            st.session_state["market_data"] = refreshed
+        st.success("Portfolio prices have been refreshed.")
+        st.rerun()
+
     current_market = st.session_state.get("market_data", pd.DataFrame())
     portfolio = portfolio_summary(holdings_now, current_market)
 
     if portfolio is None:
-        st.info("Save at least one holding with a ticker, shares, and cost basis.")
+        st.info(
+            "Add and save at least one holding above. Then refresh prices "
+            "to see your portfolio dashboard."
+        )
     else:
         total_value = float(portfolio["value"].sum())
         total_cost = float(portfolio["cost_value"].sum())
         total_gain = float(portfolio["gain"].sum())
         total_dividends = float(portfolio["estimated_annual_dividends"].sum())
-        total_return = (total_gain / total_cost * 100) if total_cost else 0
+        total_return = (total_gain / total_cost * 100) if total_cost else 0.0
 
-        a, b, c, d = st.columns(4)
-        a.metric("Current value", money(total_value))
-        b.metric("Amount invested", money(total_cost))
-        c.metric("Unrealized return", f"{total_return:+.2f}%")
-        d.metric("Estimated annual dividends", money(total_dividends))
+        # Determine whether the tracked holdings appear to use one currency.
+        currency_by_ticker = {}
+        if not current_market.empty and "Ticker" in current_market.columns:
+            if "Currency" in current_market.columns:
+                currency_by_ticker = (
+                    current_market.drop_duplicates("Ticker")
+                    .set_index("Ticker")["Currency"]
+                    .to_dict()
+                )
+        portfolio["currency"] = portfolio["ticker"].map(
+            lambda ticker: currency_by_ticker.get(ticker) or "Unknown"
+        )
+        known_currencies = sorted(
+            currency for currency in portfolio["currency"].dropna().unique()
+            if currency != "Unknown"
+        )
+        mixed_currencies = len(known_currencies) > 1
+
+        if mixed_currencies:
+            st.warning(
+                "Your holdings appear to use more than one currency "
+                f"({', '.join(known_currencies)}). The combined portfolio totals "
+                "below add the numbers together without currency conversion, "
+                "so they are not a valid single-currency total. Use holdings in "
+                "one currency or add currency conversion before relying on totals."
+            )
+        elif len(known_currencies) == 1:
+            st.caption(f"Displayed portfolio currency: {known_currencies[0]}")
+        else:
+            st.caption(
+                "Currency information was unavailable. Check that your manual "
+                "prices and cost basis use the same currency."
+            )
+
+        # Main overview cards.
+        st.subheader("Portfolio overview")
+        m1, m2, m3, m4 = st.columns(4)
+        m1.metric("Current value", money(total_value))
+        m2.metric("Amount invested", money(total_cost))
+        m3.metric(
+            "Unrealized gain / loss",
+            money(total_gain),
+            delta=f"{total_return:+.2f}% return",
+            delta_color="normal",
+        )
+        m4.metric("Est. annual dividends", money(total_dividends))
 
         st.caption(
-            "Dividend income is an estimate based on the latest available "
-            "dividend rate or yield. Companies can change or stop dividends."
+            "Returns shown are unrealized estimates based on your entered "
+            "average cost and the latest available price. They do not include "
+            "fees, taxes, deposits, withdrawals, or dividends already paid."
         )
 
-        st.subheader("Allocation by holding")
-        chart_data = portfolio[["ticker", "value"]].rename(
-            columns={"ticker": "Holding", "value": "Value"}
+        st.divider()
+
+        # Performance summary and strongest/weakest holding.
+        st.subheader("Performance by holding")
+        best = portfolio.sort_values("return_pct", ascending=False).iloc[0]
+        worst = portfolio.sort_values("return_pct", ascending=True).iloc[0]
+        p1, p2, p3 = st.columns(3)
+        p1.metric("Holdings tracked", f"{len(portfolio)}")
+        p2.metric(
+            "Highest return",
+            str(best["ticker"]),
+            delta=percent(best["return_pct"]),
         )
-        st.vega_lite_chart(
-            chart_data,
-            {
-                "mark": {"type": "arc", "innerRadius": 65},
-                "encoding": {
-                    "theta": {"field": "Value", "type": "quantitative"},
-                    "color": {"field": "Holding", "type": "nominal"},
-                    "tooltip": [
-                        {"field": "Holding", "type": "nominal"},
-                        {"field": "Value", "type": "quantitative", "format": "$,.2f"},
-                    ],
+        p3.metric(
+            "Lowest return",
+            str(worst["ticker"]),
+            delta=percent(worst["return_pct"]),
+            delta_color="inverse",
+        )
+
+        # Allocation visualization and weights.
+        st.divider()
+        left, right = st.columns([1.1, 1])
+
+        with left:
+            st.subheader("Portfolio allocation")
+            allocation = (
+                portfolio.groupby("ticker", as_index=False)["value"]
+                .sum()
+                .rename(columns={"ticker": "Holding", "value": "Value"})
+                .sort_values("Value", ascending=False)
+            )
+            st.vega_lite_chart(
+                allocation,
+                {
+                    "mark": {"type": "arc", "innerRadius": 65},
+                    "encoding": {
+                        "theta": {"field": "Value", "type": "quantitative"},
+                        "color": {"field": "Holding", "type": "nominal"},
+                        "tooltip": [
+                            {"field": "Holding", "type": "nominal"},
+                            {
+                                "field": "Value",
+                                "type": "quantitative",
+                                "format": "$,.2f",
+                            },
+                        ],
+                    },
+                    "view": {"stroke": None},
                 },
-                "view": {"stroke": None},
-            },
-            use_container_width=True,
-        )
+                use_container_width=True,
+            )
 
-        st.subheader("Holdings breakdown")
-        display_portfolio = portfolio[
+        with right:
+            st.subheader("Portfolio weight")
+            weights = (
+                portfolio.groupby("ticker", as_index=False)["value"]
+                .sum()
+                .sort_values("value", ascending=False)
+            )
+            weights["Weight"] = (
+                weights["value"] / weights["value"].sum()
+                if weights["value"].sum() else 0
+            )
+            weights = weights.rename(columns={"ticker": "Holding"})
+            st.dataframe(
+                weights[["Holding", "Weight"]].style.format(
+                    {"Weight": "{:.1%}"}
+                ),
+                use_container_width=True,
+                hide_index=True,
+            )
+
+            largest = weights.iloc[0]
+            if largest["Weight"] >= 0.30:
+                st.warning(
+                    f"{largest['Holding']} makes up {largest['Weight']:.1%} "
+                    "of the tracked portfolio. This is a concentration note, "
+                    "not a recommendation."
+                )
+
+        # Detailed positions table.
+        st.divider()
+        st.subheader("Your holdings")
+        detail = portfolio[
             [
-                "ticker", "shares", "cost_basis", "market_price", "value",
-                "gain", "return_pct", "weight", "dividend_yield",
+                "ticker",
+                "shares",
+                "cost_basis",
+                "market_price",
+                "value",
+                "gain",
+                "return_pct",
+                "weight",
+                "dividend_yield",
                 "estimated_annual_dividends",
             ]
         ].copy()
-        display_portfolio = display_portfolio.rename(columns={
+        detail = detail.rename(columns={
             "ticker": "Ticker",
             "shares": "Shares",
             "cost_basis": "Average cost",
             "market_price": "Latest price",
-            "value": "Current value",
+            "value": "Market value",
             "gain": "Unrealized gain/loss",
-            "return_pct": "Return (%)",
+            "return_pct": "Return",
             "weight": "Portfolio weight",
             "dividend_yield": "Dividend yield",
-            "estimated_annual_dividends": "Estimated annual dividends",
+            "estimated_annual_dividends": "Est. annual dividends",
         })
         st.dataframe(
-            display_portfolio.style.format({
-                "Shares": "{:,.3f}",
+            detail.style.format({
+                "Shares": "{:,.4f}",
                 "Average cost": "${:,.2f}",
                 "Latest price": "${:,.2f}",
-                "Current value": "${:,.2f}",
+                "Market value": "${:,.2f}",
                 "Unrealized gain/loss": "${:,.2f}",
-                "Return (%)": "{:+.2f}%",
+                "Return": "{:+.2f}%",
                 "Portfolio weight": "{:.1%}",
                 "Dividend yield": "{:.2%}",
-                "Estimated annual dividends": "${:,.2f}",
+                "Est. annual dividends": "${:,.2f}",
             }, na_rep="N/A"),
             use_container_width=True,
             hide_index=True,
+        )
+
+        # Dividend detail.
+        st.divider()
+        st.subheader("Dividend overview")
+        dividend_holdings = portfolio[
+            portfolio["estimated_annual_dividends"] > 0
+        ].copy()
+        if dividend_holdings.empty:
+            st.info(
+                "No dividend estimates are available for these holdings. "
+                "Some companies do not pay dividends, and some providers "
+                "do not return dividend data."
+            )
+        else:
+            dividend_table = dividend_holdings[
+                ["ticker", "dividend_yield", "estimated_annual_dividends"]
+            ].rename(columns={
+                "ticker": "Ticker",
+                "dividend_yield": "Dividend yield",
+                "estimated_annual_dividends": "Est. annual income",
+            })
+            st.dataframe(
+                dividend_table.style.format({
+                    "Dividend yield": "{:.2%}",
+                    "Est. annual income": "${:,.2f}",
+                }, na_rep="N/A"),
+                use_container_width=True,
+                hide_index=True,
+            )
+            st.caption(
+                "Dividend estimates use the latest available annual dividend "
+                "rate or yield multiplied by the number of shares. Actual "
+                "payments can change and may be paid on a different schedule."
+            )
+
+        # User-triggered snapshots provide a real record of how the portfolio
+        # changes over time; the app does not invent historical account values.
+        st.divider()
+        st.subheader("Portfolio history")
+        st.write(
+            "Save a snapshot when you want to record your portfolio's value. "
+            "After you have saved snapshots on multiple dates, the chart will "
+            "show how the recorded value has changed."
+        )
+        history_path = DATA_DIR / "portfolio_history.csv"
+        if history_path.exists():
+            try:
+                history = pd.read_csv(history_path)
+            except (pd.errors.EmptyDataError, OSError):
+                history = pd.DataFrame(
+                    columns=["date", "portfolio_value", "amount_invested"]
+                )
+        else:
+            history = pd.DataFrame(
+                columns=["date", "portfolio_value", "amount_invested"]
+            )
+
+        if st.button(
+            "📌 Save today's portfolio snapshot",
+            use_container_width=True,
+        ):
+            today = date.today().isoformat()
+            new_snapshot = pd.DataFrame([{
+                "date": today,
+                "portfolio_value": total_value,
+                "amount_invested": total_cost,
+            }])
+            if not history.empty and "date" in history.columns:
+                history = history[history["date"].astype(str) != today]
+            history = pd.concat([history, new_snapshot], ignore_index=True)
+            history.to_csv(history_path, index=False)
+            st.success("Today's portfolio snapshot has been saved.")
+            st.rerun()
+
+        if not history.empty:
+            history["date"] = pd.to_datetime(history["date"], errors="coerce")
+            history["portfolio_value"] = pd.to_numeric(
+                history["portfolio_value"], errors="coerce"
+            )
+            history["amount_invested"] = pd.to_numeric(
+                history["amount_invested"], errors="coerce"
+            )
+            history = history.dropna(subset=["date", "portfolio_value"])
+            history = history.sort_values("date")
+
+            if not history.empty:
+                history_chart = history.set_index("date")[
+                    ["portfolio_value", "amount_invested"]
+                ].rename(columns={
+                    "portfolio_value": "Portfolio value",
+                    "amount_invested": "Amount invested",
+                })
+                st.line_chart(history_chart)
+                st.caption(
+                    "This chart uses only snapshots you saved. It is not a "
+                    "broker-verified time-weighted return and may be affected "
+                    "by deposits, withdrawals, and changes to your holdings."
+                )
+            else:
+                st.info("No usable portfolio snapshots have been saved yet.")
+        else:
+            st.info(
+                "No history yet. Save today's snapshot, then save another "
+                "snapshot on a later date to start building your chart."
+            )
+
+        st.caption(
+            "Market prices and dividend information are supplied by Yahoo "
+            "Finance and can be delayed, incomplete, or unavailable. This "
+            "section is for tracking and education, not a personalized "
+            "recommendation to buy or sell investments."
         )
 
 
