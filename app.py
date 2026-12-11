@@ -236,3 +236,20 @@ with tab_over:
     for level, msg in items:
         getattr(st, level)(msg)
     st.caption("These are rule-based observations from your own data, not personalized financial advice.")
+def portfolio_insights(h, spend_info):
+    # Existing code
+    ...
+
+# PASTE FIRST CODE HERE
+
+# ---------- UI ----------
+st.set_page_config(...)
+
+# Existing dashboard code
+
+with tab_over:
+    # Existing insights code
+
+    st.caption("These are rule-based observations from your own data, not personalized financial advice.")
+
+    # PASTE SECOND CODE HERE
