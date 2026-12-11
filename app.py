@@ -187,7 +187,24 @@ def stock_research_candidates(earn, holdings):
         "Research Score",
         ascending=False
     ) if candidates else pd.DataFrame()
+def portfolio_insights(h, spend_info):
+    # Your existing portfolio insights code
+    ...
 
+
+# Your stock_research_candidates function
+# (if you added it earlier)
+
+
+# PASTE THE THIRD FUNCTION HERE
+@st.cache_data(ttl=900)
+def fetch_market_data(ticker_text):
+    # Entire automatic stock-data function goes here
+    ...
+
+
+# ---------- UI ----------
+st.title("Finance Dashboard")
 # ---------- UI ----------
 st.title("Finance Dashboard")
 tab_over, tab_budget, tab_port, tab_earn = st.tabs(["Overview", "Budget", "Portfolio", "Earnings"])
